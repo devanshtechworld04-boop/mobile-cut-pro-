@@ -1,4 +1,4 @@
-name: Build Mobile Cut Pro Android (APK + AAB + Keystore)
+name: Build Mobile Cut Pro v2 (APK + AAB + JKS)
 
 on:
   push:
@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       admob_app_id:
-        description: 'AdMob App ID (Test ID by default. Switch to ca-app-pub-1635608292099840~2514062121 for live)'
+        description: 'Live AdMob App ID'
         required: false
-        default: 'ca-app-pub-3940256099942544~3347511713'
+        default: 'ca-app-pub-1635608292099840~2514062121'
 
 permissions:
   contents: read
@@ -24,38 +24,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-find and extract project ZIP anywhere in repo
+      - name: Auto-find and extract latest project ZIP
         run: |
-          echo "=== Files in repo before extract ==="
-          find . -maxdepth 3 -not -path "./.git/*" -exec ls -lh {} + 2>/dev/null || ls -la
-
           if [ ! -f "package.json" ]; then
-            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*v2*.zip" -not -path "./.git/*" | head -n 1)
             if [ -z "$ZIP_FILE" ]; then
-              ZIP_FILE=$(find . -maxdepth 3 -type f -iname "mobile-cut-pro*" -not -path "./.git/*" | head -n 1)
+              ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
             fi
             if [ -n "$ZIP_FILE" ]; then
-              echo "Found ZIP: $ZIP_FILE"
+              echo "Extracting ZIP: $ZIP_FILE"
               unzip -o "$ZIP_FILE" -x ".github/*" || python3 -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); [z.extract(m, '.') for m in z.namelist() if not m.startswith('.github/')]" "$ZIP_FILE"
             fi
           fi
-
           if [ ! -f "package.json" ]; then
             PKG_PATH=$(find . -maxdepth 4 -type f -name "package.json" -not -path "./node_modules/*" -not -path "./.git/*" | head -n 1)
             if [ -n "$PKG_PATH" ]; then
               SUB_DIR=$(dirname "$PKG_PATH")
-              echo "Moving project files from $SUB_DIR to repo root..."
               cp -rn "$SUB_DIR"/* . || true
               cp -rn "$SUB_DIR"/.[^.]* . 2>/dev/null || true
             fi
           fi
-
-          echo "=== Files in root after extract ==="
           ls -la
-          if [ ! -f "package.json" ]; then
-            echo "ERROR: package.json not found! Make sure mobile-cut-pro-github.zip is uploaded properly."
-            exit 1
-          fi
+          test -f package.json
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -83,21 +73,36 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Inject Native GallerySaver & MobileCutAds plugins + Manifest + Gradle
+      - name: Inject Native Plugins + Live AdMob + Play Store Manifest
         env:
-          ADMOB_APP_ID: ${{ github.event.inputs.admob_app_id || 'ca-app-pub-3940256099942544~3347511713' }}
+          ADMOB_APP_ID: ${{ github.event.inputs.admob_app_id || 'ca-app-pub-1635608292099840~2514062121' }}
         run: node scripts/configure-android.mjs
 
-      - name: Generate Release Keystore
+      - name: Prepare Release Keystore (uses GitHub Secret if set, else generates new JKS)
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p signing
-          if [ ! -f signing/mobilecutpro-release.jks ]; then
+          if [ -n "$KS_B64" ]; then
+            echo "Restoring existing Play Store keystore from GitHub Secrets..."
+            echo "$KS_B64" | base64 -d > signing/mobilecutpro-release.jks
+            echo "STORE_PASS=${KS_PASS}" >> $GITHUB_ENV
+            echo "KEY_ALIAS=${KS_ALIAS}" >> $GITHUB_ENV
+            echo "KEY_PASS=${KEY_PASS}" >> $GITHUB_ENV
+          else
+            echo "Generating new release keystore (SAVE THIS JKS SAFELY for future Play Store updates!)..."
             keytool -genkeypair -v \
               -keystore signing/mobilecutpro-release.jks \
               -alias mobilecutpro \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass MobileCutPro2026 -keypass MobileCutPro2026 \
               -dname "CN=Mobile Cut Pro, OU=Apps, O=DystOffline Studio, L=Hyderabad, ST=Telangana, C=IN"
+            echo "STORE_PASS=MobileCutPro2026" >> $GITHUB_ENV
+            echo "KEY_ALIAS=mobilecutpro" >> $GITHUB_ENV
+            echo "KEY_PASS=MobileCutPro2026" >> $GITHUB_ENV
           fi
 
       - name: Build Debug APK + Signed Release APK + Signed AAB
@@ -107,22 +112,22 @@ jobs:
           ./gradlew assembleDebug --no-daemon
           ./gradlew assembleRelease bundleRelease --no-daemon \
             -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/signing/mobilecutpro-release.jks \
-            -Pandroid.injected.signing.store.password=MobileCutPro2026 \
-            -Pandroid.injected.signing.key.alias=mobilecutpro \
-            -Pandroid.injected.signing.key.password=MobileCutPro2026
+            -Pandroid.injected.signing.store.password=$STORE_PASS \
+            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
+            -Pandroid.injected.signing.key.password=$KEY_PASS
 
-      - name: Collect output artifacts
+      - name: Collect APK, AAB & JKS Artifacts
         run: |
           mkdir -p outputs
-          cp android/app/build/outputs/apk/debug/app-debug.apk outputs/MobileCutPro-debug.apk
-          cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-release.apk || true
-          cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-release.aab || true
+          cp android/app/build/outputs/apk/debug/app-debug.apk outputs/MobileCutPro-v2-debug.apk
+          cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-v2-release.apk || true
+          cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-v2-release.aab || true
           cp signing/mobilecutpro-release.jks outputs/mobilecutpro-release.jks
           ls -lh outputs/
 
-      - name: Upload APK, AAB & Keystore Artifacts
+      - name: Upload APK, AAB & JKS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MobileCutPro-Android-Release
+          name: MobileCutPro-v2-PlayStore-Bundle
           path: outputs/*
           retention-days: 30
