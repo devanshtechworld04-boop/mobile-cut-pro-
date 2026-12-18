@@ -1,4 +1,4 @@
-name: Build Mobile Cut Pro v2 (APK + AAB + JKS)
+name: Build Mobile Cut Pro v3 (APK + AAB + JKS + Icon)
 
 on:
   push:
@@ -9,6 +9,10 @@ on:
         description: 'Live AdMob App ID'
         required: false
         default: 'ca-app-pub-1635608292099840~2514062121'
+      target_sdk:
+        description: 'Android Target & Compile SDK (35 for Play Store 2026)'
+        required: false
+        default: '35'
 
 permissions:
   contents: read
@@ -24,10 +28,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-find and extract latest project ZIP
+      - name: Auto-find and extract latest project ZIP (v3 preferred)
         run: |
           if [ ! -f "package.json" ]; then
-            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*v2*.zip" -not -path "./.git/*" | head -n 1)
+            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*v3*.zip" -not -path "./.git/*" | head -n 1)
             if [ -z "$ZIP_FILE" ]; then
               ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
             fi
@@ -73,12 +77,13 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Inject Native Plugins + Live AdMob + Play Store Manifest
+      - name: Inject Native Plugins + Yellow Icons + API 35 + Live AdMob + UMP Consent
         env:
           ADMOB_APP_ID: ${{ github.event.inputs.admob_app_id || 'ca-app-pub-1635608292099840~2514062121' }}
+          TARGET_SDK: ${{ github.event.inputs.target_sdk || '35' }}
         run: node scripts/configure-android.mjs
 
-      - name: Prepare Release Keystore (uses GitHub Secret if set, else generates new JKS)
+      - name: Prepare Release Keystore (restores GitHub Secret if set, else generates new JKS)
         env:
           KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -93,7 +98,7 @@ jobs:
             echo "KEY_ALIAS=${KS_ALIAS}" >> $GITHUB_ENV
             echo "KEY_PASS=${KEY_PASS}" >> $GITHUB_ENV
           else
-            echo "Generating new release keystore (SAVE THIS JKS SAFELY for future Play Store updates!)..."
+            echo "Generating new release keystore..."
             keytool -genkeypair -v \
               -keystore signing/mobilecutpro-release.jks \
               -alias mobilecutpro \
@@ -105,7 +110,7 @@ jobs:
             echo "KEY_PASS=MobileCutPro2026" >> $GITHUB_ENV
           fi
 
-      - name: Build Debug APK + Signed Release APK + Signed AAB
+      - name: Build Debug APK + Signed Release APK + Signed Play Store AAB
         working-directory: android
         run: |
           chmod +x gradlew
@@ -116,18 +121,52 @@ jobs:
             -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
             -Pandroid.injected.signing.key.password=$KEY_PASS
 
-      - name: Collect APK, AAB & JKS Artifacts
+      - name: Collect outputs
         run: |
           mkdir -p outputs
-          cp android/app/build/outputs/apk/debug/app-debug.apk outputs/MobileCutPro-v2-debug.apk
-          cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-v2-release.apk || true
-          cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-v2-release.aab || true
+          cp android/app/build/outputs/apk/debug/app-debug.apk outputs/MobileCutPro-v3-debug.apk
+          cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-v3-release.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-v3-release.aab
           cp signing/mobilecutpro-release.jks outputs/mobilecutpro-release.jks
+          cp assets/icon/playstore-icon-512.png outputs/playstore-icon-512.png
           ls -lh outputs/
 
-      - name: Upload APK, AAB & JKS Artifacts
+      - name: Upload Play Store AAB (separate easy-extract artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: MobileCutPro-v2-PlayStore-Bundle
-          path: outputs/*
+          name: MobileCutPro-v3-PlayStore-AAB
+          path: outputs/MobileCutPro-v3-release.aab
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload Signed Release APK (separate easy-extract artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileCutPro-v3-Release-APK
+          path: outputs/MobileCutPro-v3-release.apk
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload Debug APK (separate easy-extract artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileCutPro-v3-Debug-APK
+          path: outputs/MobileCutPro-v3-debug.apk
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload Keystore JKS (BACKUP PRIVATELY!)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobilecutpro-release-jks
+          path: outputs/mobilecutpro-release.jks
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload 512x512 Play Store Icon
+        uses: actions/upload-artifact@v4
+        with:
+          name: playstore-icon-512
+          path: outputs/playstore-icon-512.png
+          compression-level: 0
           retention-days: 30
