@@ -28,28 +28,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-find and extract latest project ZIP (v3 preferred)
+      - name: Force-extract latest v3 project ZIP (prevents building old v2 files)
         run: |
-          if [ ! -f "package.json" ]; then
-            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*v3*.zip" -not -path "./.git/*" | head -n 1)
-            if [ -z "$ZIP_FILE" ]; then
-              ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
-            fi
-            if [ -n "$ZIP_FILE" ]; then
-              echo "Extracting ZIP: $ZIP_FILE"
-              unzip -o "$ZIP_FILE" -x ".github/*" || python3 -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); [z.extract(m, '.') for m in z.namelist() if not m.startswith('.github/')]" "$ZIP_FILE"
-            fi
+          echo "=== Repo files before extract ==="
+          find . -maxdepth 3 -not -path "./.git/*" -exec ls -lh {} + 2>/dev/null || ls -la
+
+          ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*v3*.zip" -not -path "./.git/*" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*.zip" -not -path "./.git/*" | sort -V | tail -n 1)
           fi
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Force-extracting ZIP: $ZIP_FILE"
+            rm -rf src native scripts assets public index.html package.json vite.config.js capacitor.config.json app-ads.txt privacy-policy.html
+            unzip -o "$ZIP_FILE" -x ".github/*" || python3 -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); [z.extract(m, '.') for m in z.namelist() if not m.startswith('.github/')]" "$ZIP_FILE"
+          fi
+
           if [ ! -f "package.json" ]; then
             PKG_PATH=$(find . -maxdepth 4 -type f -name "package.json" -not -path "./node_modules/*" -not -path "./.git/*" | head -n 1)
             if [ -n "$PKG_PATH" ]; then
               SUB_DIR=$(dirname "$PKG_PATH")
-              cp -rn "$SUB_DIR"/* . || true
-              cp -rn "$SUB_DIR"/.[^.]* . 2>/dev/null || true
+              cp -rf "$SUB_DIR"/* . || true
+              cp -rf "$SUB_DIR"/.[^.]* . 2>/dev/null || true
             fi
           fi
+
+          echo "=== Verifying v3 files ==="
           ls -la
           test -f package.json
+          if [ ! -f "assets/icon/playstore-icon-512.png" ]; then
+            echo "ERROR: v3 icon not found! Upload mobile-cut-pro-github-v3.zip to repo root and delete old v2 zip."
+            exit 1
+          fi
+          grep '"version"' package.json
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -128,7 +139,9 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-v3-release.apk
           cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-v3-release.aab
           cp signing/mobilecutpro-release.jks outputs/mobilecutpro-release.jks
-          cp assets/icon/playstore-icon-512.png outputs/playstore-icon-512.png
+          if [ -f "assets/icon/playstore-icon-512.png" ]; then
+            cp assets/icon/playstore-icon-512.png outputs/playstore-icon-512.png
+          fi
           ls -lh outputs/
 
       - name: Upload Play Store AAB (separate easy-extract artifact)
@@ -164,6 +177,7 @@ jobs:
           retention-days: 30
 
       - name: Upload 512x512 Play Store Icon
+        if: hashFiles('outputs/playstore-icon-512.png') != ''
         uses: actions/upload-artifact@v4
         with:
           name: playstore-icon-512
