@@ -24,6 +24,21 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Force-extract v31 project ZIP
+        run: |
+          test -f mobile-cut-pro-github-v31.zip
+          mkdir -p _v31_extract
+          unzip -o mobile-cut-pro-github-v31.zip -d _v31_extract
+          if [ -f _v31_extract/package.json ]; then
+            cp -rf _v31_extract/* .
+          else
+            SUBDIR=$(find _v31_extract -maxdepth 2 -name "package.json" -exec dirname {} \; | head -n 1)
+            if [ -n "$SUBDIR" ]; then
+              cp -rf "$SUBDIR"/* .
+            fi
+          fi
+          rm -rf _v31_extract
+
       - name: Install npm dependencies
         run: npm install
 
