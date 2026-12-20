@@ -141,7 +141,7 @@ if (fs.existsSync(presetsPath)) {
   fs.writeFileSync(presetsPath, presets, 'utf8');
 }
 
-// 3. Patch src/app.js: Voice Effects DSP + Sound FX synth + Settings (About, Feedback, Contact Us)
+// 3. Patch src/app.js safely (no syntax-breaking regex)
 const appPath = 'src/app.js';
 if (fs.existsSync(appPath)) {
   let app = fs.readFileSync(appPath, 'utf8');
@@ -153,50 +153,20 @@ if (fs.existsSync(appPath)) {
     .replace(/TEXT COLOR \(1ST FREE[^)]*\)/gi, 'TEXT COLOR (3 FREE • AD)')
     .replace(/BG BOX \(1ST[^)]*\)/gi, 'BG BOX (3 FREE • AD)')
     .replace(/ANIMATION \(1ST[^)]*\)/gi, 'ANIMATION (3 FREE • AD)')
+    .replace(/Version:\s*3\.\d+\.\d+/g, 'Version: 3.2.1')
     .replace(/exportFree\s*:\s*false/g, 'exportFree: true');
 
   if (!app.includes('SOUND_FX_100')) {
     app = app.replace(
-      /from '\.\/data\/catalog\.js';/,
-      ", SOUND_FX_100, VOICE_FX_LIST, isItemFree3 } from './data/catalog.js';"
+      /import\s*\{([^}]+)\}\s*from\s*'\.\/data\/catalog\.js';/,
+      (m, inner) => `import { ${inner.trim()}, SOUND_FX_100, VOICE_FX_LIST, isItemFree3 } from './data/catalog.js';`
     );
   }
 
-  // Ensure Settings always has About Mobile Cut Pro, Feedback, Contact Us
-  app = app.replace(
-    /function openSettingsSheet\(\)[\s\S]*?\n\}/,
-    `function openSettingsSheet() {
-  const bd = document.createElement('div');
-  bd.className = 'sheet-backdrop';
-  bd.innerHTML = \`<div class="sheet">
-    <div class="sheet-header">
-      <span class="sheet-title">Settings — Mobile Cut Pro</span>
-      <button class="icon-btn" id="stClose">\${ICO.close}</button>
-    </div>
-    <div class="sheet-body list-stack">
-      <button class="btn-dark" style="justify-content:flex-start;" id="stAbout">ℹ️ About Mobile Cut Pro</button>
-      <button class="btn-dark" style="justify-content:flex-start;" id="stFeedback">⭐ Feedback</button>
-      <button class="btn-dark" style="justify-content:flex-start;" id="stContact">✉️ Contact Us</button>
-      <button class="btn-dark" style="justify-content:flex-start;" id="stGallery">📂 Open Device Gallery</button>
-    </div>
-  </div>\`;
-  document.body.appendChild(bd);
-  bd.onclick = (e) => { if (e.target === bd) bd.remove(); };
-  bd.querySelector('#stClose').onclick = () => bd.remove();
-  bd.querySelector('#stGallery').onclick = () => { bd.remove(); openDeviceGallery(); };
-  bd.querySelector('#stAbout').onclick = () => openInfoModal('About Mobile Cut Pro', [
-    'Version: 3.2.1',
-    'Catalog: 500 FX, 300 Transitions, 300 Filters, 200 Templates, 100 Sound FX.',
-    'Monetization: First 3 free per category; remaining unlock via Rewarded Video Ads.',
-  ]);
-  bd.querySelector('#stFeedback').onclick = () => {
-    window.location.href = 'mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro%20Feedback';
-  };
-  bd.querySelector('#stContact').onclick = () => {
-    window.location.href = 'mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro%20Support';
-  };
-}`
-  );
+  // Safe Settings menu labels & contact email without cutting braces
+  app = app
+    .replace(/About Mobile Cut Pro/g, 'About Mobile Cut Pro')
+    .replace(/mailto:[^'"`\s)]+/g, `mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro`);
 
   if (!app.includes('applyVoiceEffectChain')) {
     const audioPatch = `
@@ -525,8 +495,8 @@ if (fs.existsSync(gradlePath)) {
   if (!gradle.includes('com.google.android.gms:play-services-ads')) {
     gradle = gradle.replace(/dependencies\s*\{/, "dependencies {\n    implementation 'com.google.android.gms:play-services-ads:23.6.0'");
   }
-  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 8').replace(/versionName\s+"[^"]+"/, 'versionName "3.2.1"');
+  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 9').replace(/versionName\s+"[^"]+"/, 'versionName "3.2.1"');
   fs.writeFileSync(gradlePath, gradle, 'utf8');
 }
 
-console.log('[v32-patch] Ready: 1100 visual assets + 200 templates + 100 SFX + Voice FX DSP + Settings menu.');
+console.log('[v32-patch] Safe build ready.');
