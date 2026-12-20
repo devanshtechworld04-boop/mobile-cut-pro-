@@ -1,71 +1,23 @@
-name: Build Mobile Cut Pro v3 (APK + AAB + JKS + Icon)
+name: Build Mobile Cut Pro v3.2
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   workflow_dispatch:
-    inputs:
-      admob_app_id:
-        description: 'Live AdMob App ID'
-        required: false
-        default: 'ca-app-pub-1635608292099840~2514062121'
-      target_sdk:
-        description: 'Android Target & Compile SDK (35 for Play Store 2026)'
-        required: false
-        default: '35'
-
-permissions:
-  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Force-extract latest v3 project ZIP (prevents building old v2 files)
-        run: |
-          echo "=== Repo files before extract ==="
-          find . -maxdepth 3 -not -path "./.git/*" -exec ls -lh {} + 2>/dev/null || ls -la
-
-          ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*v3*.zip" -not -path "./.git/*" | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            ZIP_FILE=$(find . -maxdepth 4 -type f -iname "*.zip" -not -path "./.git/*" | sort -V | tail -n 1)
-          fi
-
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Force-extracting ZIP: $ZIP_FILE"
-            rm -rf src native scripts assets public index.html package.json vite.config.js capacitor.config.json app-ads.txt privacy-policy.html
-            unzip -o "$ZIP_FILE" -x ".github/*" || python3 -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); [z.extract(m, '.') for m in z.namelist() if not m.startswith('.github/')]" "$ZIP_FILE"
-          fi
-
-          if [ ! -f "package.json" ]; then
-            PKG_PATH=$(find . -maxdepth 4 -type f -name "package.json" -not -path "./node_modules/*" -not -path "./.git/*" | head -n 1)
-            if [ -n "$PKG_PATH" ]; then
-              SUB_DIR=$(dirname "$PKG_PATH")
-              cp -rf "$SUB_DIR"/* . || true
-              cp -rf "$SUB_DIR"/.[^.]* . 2>/dev/null || true
-            fi
-          fi
-
-          echo "=== Verifying v3 files ==="
-          ls -la
-          test -f package.json
-          if [ ! -f "assets/icon/playstore-icon-512.png" ]; then
-            echo "ERROR: v3 icon not found! Upload mobile-cut-pro-github-v3.zip to repo root and delete old v2 zip."
-            exit 1
-          fi
-          grep '"version"' package.json
-
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -74,113 +26,61 @@ jobs:
           java-version: '17'
 
       - name: Install npm dependencies
-        run: npm install --no-audit --no-fund
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
-      - name: Download & bundle offline Indian + English fonts
-        run: node scripts/download-fonts.mjs || echo "Font download partial fallback OK"
+      - name: Download & bundle offline Indian + English fonts (if script exists)
+        run: |
+          if [ -f scripts/download-fonts.mjs ]; then
+            node scripts/download-fonts.mjs || true
+          fi
 
       - name: Build Vite web app
         run: npm run build
 
       - name: Add Android platform & sync Capacitor
         run: |
-          rm -rf android
-          npx cap add android
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
           npx cap sync android
 
-      - name: Inject Native Plugins + Yellow Icons + API 35 + Live AdMob + UMP Consent
+      - name: Inject Native Plugins + Yellow Icons + AdMob Manifest
         env:
-          ADMOB_APP_ID: ${{ github.event.inputs.admob_app_id || 'ca-app-pub-1635608292099840~2514062121' }}
-          TARGET_SDK: ${{ github.event.inputs.target_sdk || '35' }}
-        run: node scripts/configure-android.mjs
-
-      - name: Prepare Release Keystore (restores GitHub Secret if set, else generates new JKS)
-        env:
-          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
-          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
-          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          ADMOB_APP_ID: ca-app-pub-1635608292099840~2514062121
+          TARGET_SDK: '35'
         run: |
-          mkdir -p signing
-          if [ -n "$KS_B64" ]; then
-            echo "Restoring existing Play Store keystore from GitHub Secrets..."
-            echo "$KS_B64" | base64 -d > signing/mobilecutpro-release.jks
-            echo "STORE_PASS=${KS_PASS}" >> $GITHUB_ENV
-            echo "KEY_ALIAS=${KS_ALIAS}" >> $GITHUB_ENV
-            echo "KEY_PASS=${KEY_PASS}" >> $GITHUB_ENV
-          else
-            echo "Generating new release keystore..."
-            keytool -genkeypair -v \
-              -keystore signing/mobilecutpro-release.jks \
-              -alias mobilecutpro \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass MobileCutPro2026 -keypass MobileCutPro2026 \
-              -dname "CN=Mobile Cut Pro, OU=Apps, O=DystOffline Studio, L=Hyderabad, ST=Telangana, C=IN"
-            echo "STORE_PASS=MobileCutPro2026" >> $GITHUB_ENV
-            echo "KEY_ALIAS=mobilecutpro" >> $GITHUB_ENV
-            echo "KEY_PASS=MobileCutPro2026" >> $GITHUB_ENV
+          if [ -f scripts/configure-android.mjs ]; then
+            node scripts/configure-android.mjs
           fi
 
-      - name: Build Debug APK + Signed Release APK + Signed Play Store AAB
-        working-directory: android
+      - name: Prepare Release Keystore (if secrets exist)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            mkdir -p android/keystores
+            echo "$KEYSTORE_BASE64" | base64 -d > android/keystores/release.jks
+          fi
+
+      - name: Build Debug APK + Release AAB
+        run: |
+          cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          ./gradlew assembleRelease bundleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/signing/mobilecutpro-release.jks \
-            -Pandroid.injected.signing.store.password=$STORE_PASS \
-            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-            -Pandroid.injected.signing.key.password=$KEY_PASS
+          ./gradlew assembleDebug bundleRelease --no-daemon
 
-      - name: Collect outputs
-        run: |
-          mkdir -p outputs
-          cp android/app/build/outputs/apk/debug/app-debug.apk outputs/MobileCutPro-v3-debug.apk
-          cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-v3-release.apk
-          cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-v3-release.aab
-          cp signing/mobilecutpro-release.jks outputs/mobilecutpro-release.jks
-          if [ -f "assets/icon/playstore-icon-512.png" ]; then
-            cp assets/icon/playstore-icon-512.png outputs/playstore-icon-512.png
-          fi
-          ls -lh outputs/
-
-      - name: Upload Play Store AAB (separate easy-extract artifact)
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MobileCutPro-v3-PlayStore-AAB
-          path: outputs/MobileCutPro-v3-release.aab
-          compression-level: 0
-          retention-days: 30
-
-      - name: Upload Signed Release APK (separate easy-extract artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: MobileCutPro-v3-Release-APK
-          path: outputs/MobileCutPro-v3-release.apk
-          compression-level: 0
-          retention-days: 30
-
-      - name: Upload Debug APK (separate easy-extract artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: MobileCutPro-v3-Debug-APK
-          path: outputs/MobileCutPro-v3-debug.apk
-          compression-level: 0
-          retention-days: 30
-
-      - name: Upload Keystore JKS (BACKUP PRIVATELY!)
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobilecutpro-release-jks
-          path: outputs/mobilecutpro-release.jks
-          compression-level: 0
-          retention-days: 30
-
-      - name: Upload 512x512 Play Store Icon
-        if: hashFiles('outputs/playstore-icon-512.png') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: playstore-icon-512
-          path: outputs/playstore-icon-512.png
-          compression-level: 0
-          retention-days: 30
+          name: mobile-cut-pro-v3.2-artifacts
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+            
