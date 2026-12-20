@@ -1,6 +1,11 @@
 name: Build Mobile Cut Pro v3.2.1 Play Store Release
 
 on:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/release-playstore.yml'
+      - 'scripts/apply-live-admob.mjs'
   workflow_dispatch:
     inputs:
       build_mode:
