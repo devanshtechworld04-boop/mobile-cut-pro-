@@ -17,7 +17,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -26,14 +25,9 @@ jobs:
           java-version: '17'
 
       - name: Install npm dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install
 
-      - name: Download & bundle offline Indian + English fonts (if script exists)
+      - name: Download & bundle offline fonts (if present)
         run: |
           if [ -f scripts/download-fonts.mjs ]; then
             node scripts/download-fonts.mjs || true
@@ -49,7 +43,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Inject Native Plugins + Yellow Icons + AdMob Manifest
+      - name: Configure Android + AdMob + Version 3.2.0
         env:
           ADMOB_APP_ID: ca-app-pub-1635608292099840~2514062121
           TARGET_SDK: '35'
@@ -58,19 +52,16 @@ jobs:
             node scripts/configure-android.mjs
           fi
 
-      - name: Prepare Release Keystore (if secrets exist)
+      - name: Restore Keystore (if configured)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             mkdir -p android/keystores
             echo "$KEYSTORE_BASE64" | base64 -d > android/keystores/release.jks
           fi
 
-      - name: Build Debug APK + Release AAB
+      - name: Build Debug APK & Release AAB
         run: |
           cd android
           chmod +x gradlew
