@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const FREE_LIMIT = 3;
+const TEST_APP_ID = process.env.ADMOB_APP_ID || 'ca-app-pub-3940256099942544~3347511713';
+const TEST_REWARDED_ID = 'ca-app-pub-3940256099942544/5224354917';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -42,31 +44,28 @@ function buildItems(prefix, kind, total, icon, palettes) {
   });
 }
 
+// 1. 1,100 visual assets + 100 Sound FX + 200 templates
 const FX_500 = buildItems('FX', 'fx', 500, '✦', [
   ['#2b1d00', '#0d0d0f', '#FFD600'],
   ['#330b14', '#0d0d0f', '#FF3B30'],
   ['#09273a', '#0d0d0f', '#00E5FF'],
   ['#23103b', '#0d0d0f', '#C77DFF'],
 ]);
-
 const TRANSITIONS_300 = buildItems('TR', 'tr', 300, '⇄', [
   ['#1f2409', '#0d0d0f', '#FFD600'],
   ['#3b1e08', '#0d0d0f', '#FF9500'],
   ['#0d2b24', '#0d0d0f', '#00F5D4'],
 ]);
-
 const FILTERS_300 = buildItems('FIL', 'fil', 300, '◐', [
   ['#2a1f16', '#101014', '#FFB703'],
   ['#18222f', '#0c0f14', '#90E0EF'],
   ['#2a1424', '#120c12', '#FF758F'],
 ]);
-
 const SOUND_FX_100 = buildItems('SFX', 'sfx', 100, '🔊', [
   ['#1e2508', '#0d0d0f', '#FFD600'],
   ['#0c2438', '#0d0d0f', '#38BDF8'],
   ['#2b1227', '#0d0d0f', '#F472B6'],
 ]);
-
 const TEMPLATES_200 = Array.from({ length: 200 }, (_, i) => {
   const n = i + 1;
   const free = n <= FREE_LIMIT;
@@ -89,24 +88,26 @@ const TEMPLATES_200 = Array.from({ length: 200 }, (_, i) => {
   };
 });
 
-// 1. Write src/data/catalog.js (1100 assets + 100 sound FX + 200 templates)
 ensureDir('src/data');
-const catalogCode = [
-  `export const FREE_TIER_LIMIT = ${FREE_LIMIT};`,
-  `export const FX_500 = ${JSON.stringify(FX_500)};`,
-  `export const TRANSITIONS_300 = ${JSON.stringify(TRANSITIONS_300)};`,
-  `export const FILTERS_300 = ${JSON.stringify(FILTERS_300)};`,
-  `export const SOUND_FX_100 = ${JSON.stringify(SOUND_FX_100)};`,
-  `export const TEMPLATES_200 = ${JSON.stringify(TEMPLATES_200)};`,
-  'export function isItemFree3(item, index = 0) {',
-  '  if (typeof index === "number" && index < 3) return true;',
-  '  return Boolean(item && (item.isFree === true || item.free === true));',
-  '}',
-  '',
-].join('\n');
-fs.writeFileSync('src/data/catalog.js', catalogCode, 'utf8');
+fs.writeFileSync(
+  'src/data/catalog.js',
+  [
+    `export const FREE_TIER_LIMIT = ${FREE_LIMIT};`,
+    `export const FX_500 = ${JSON.stringify(FX_500)};`,
+    `export const TRANSITIONS_300 = ${JSON.stringify(TRANSITIONS_300)};`,
+    `export const FILTERS_300 = ${JSON.stringify(FILTERS_300)};`,
+    `export const SOUND_FX_100 = ${JSON.stringify(SOUND_FX_100)};`,
+    `export const TEMPLATES_200 = ${JSON.stringify(TEMPLATES_200)};`,
+    'export function isItemFree3(item, index = 0) {',
+    '  if (typeof index === "number" && index < 3) return true;',
+    '  return Boolean(item && (item.isFree === true || item.free === true));',
+    '}',
+    '',
+  ].join('\n'),
+  'utf8'
+);
 
-// 2. Patch src/data/presets.js so every language has first 3 fonts FREE
+// 2. 3 FREE fonts per language
 const presetsPath = 'src/data/presets.js';
 if (fs.existsSync(presetsPath)) {
   let presets = fs.readFileSync(presetsPath, 'utf8');
@@ -120,23 +121,19 @@ if (fs.existsSync(presetsPath)) {
     '  return false;',
     '}\n',
   ].join('\n');
-
-  if (/export function isFontFreeForLang[\s\S]*?\n\}/.test(presets)) {
-    presets = presets.replace(/export function isFontFreeForLang[\s\S]*?\n\}/, helper.trim());
-  } else {
-    presets += helper;
-  }
+  presets = /export function isFontFreeForLang[\s\S]*?\n\}/.test(presets)
+    ? presets.replace(/export function isFontFreeForLang[\s\S]*?\n\}/, helper.trim())
+    : presets + helper;
   fs.writeFileSync(presetsPath, presets, 'utf8');
 }
 
-// 3. Patch src/app.js: 3 FREE labels, Sound FX 100 sheet, Watermark Ad, Selected Clip Volume (0-200%)
+// 3. Patch src/app.js (Sound FX 100, Volume 0-200%, Watermark Ad, labels)
 const appPath = 'src/app.js';
 if (fs.existsSync(appPath)) {
   let app = fs.readFileSync(appPath, 'utf8');
-
   app = app
+    .replace(/Sticker or PIP Overlay\s*[—-]\s*1st Free,\s*AD Every Use/gi, 'Sticker / PIP — 3 Free • Ad Unlock')
     .replace(/Text & Indian Fonts \(66\+\)\s*[—-]\s*1st Free,\s*AD Every Use/gi, 'Text & Indian Fonts — 3 Free / Lang • Ad Unlock')
-    .replace(/Text & Indian Fonts — 3 Free \/ Lang • Ad Unlock/gi, 'Text & Indian Fonts — 3 Free / Lang • Ad Unlock')
     .replace(/TEXT COLOR \(1ST FREE[^)]*\)/gi, 'TEXT COLOR (3 FREE • AD)')
     .replace(/BG BOX \(1ST[^)]*\)/gi, 'BG BOX (3 FREE • AD)')
     .replace(/ANIMATION \(1ST[^)]*\)/gi, 'ANIMATION (3 FREE • AD)')
@@ -166,16 +163,12 @@ function openSoundFxSheet() {
         btn.onclick = async () => {
           const idx = Number(btn.dataset.sfxIdx);
           const item = SOUND_FX_100[idx];
-          if (!(await requireAdEveryTime(item.name, iCheck(idx)))) return;
+          if (!(await requireAdEveryTime(item.name, idx < 3))) return;
           state.project.audioTracks = state.project.audioTracks || [];
           state.project.audioTracks.push({
-            id: uid('sfx'),
-            kind: 'sfx',
-            name: item.name,
-            start: state.playhead,
-            end: state.playhead + (item.durationSec || 1.5),
-            volume: 1.0,
-            muted: false,
+            id: uid('sfx'), kind: 'sfx', name: item.name,
+            start: state.playhead, end: state.playhead + (item.durationSec || 1.5),
+            volume: 1.0, muted: false,
           });
           toast('Added ' + item.name);
           scheduleDraftSave();
@@ -184,8 +177,6 @@ function openSoundFxSheet() {
     }
   );
 }
-function iCheck(idx) { return idx < 3; }
-
 function openVolumeSheet() {
   const clip = getActiveClip();
   if (!clip) return;
@@ -217,7 +208,6 @@ function openVolumeSheet() {
     }
   );
 }
-
 async function unlockWatermarkWithAd() {
   const ok = await requireAdEveryTime('Remove Watermark', false);
   if (!ok || !state.project) return;
@@ -228,10 +218,6 @@ async function unlockWatermarkWithAd() {
 `;
     app = app.replace(/function paintPreviewCanvas\(/, `${extraTools}\nfunction paintPreviewCanvas(`);
     app = app.replace(
-      /renderFrame\(([^)]+)\)/,
-      'renderFrame($1, { showWatermark: !state.project?.watermarkRemoved })'
-    );
-    app = app.replace(
       /<button class="tb-btn" id="tVo">/,
       '<button class="tb-btn" id="tSfx">🔊<span>100 SFX</span></button><button class="tb-btn" id="tVol">🔉<span>Volume</span></button><button class="tb-btn" id="tWm">🚫<span>No WM Ad</span></button><button class="tb-btn" id="tVo">'
     );
@@ -240,36 +226,120 @@ async function unlockWatermarkWithAd() {
       "document.getElementById('tVo').onclick = openVoiceoverSheet;\n  document.getElementById('tSfx').onclick = openSoundFxSheet;\n  document.getElementById('tVol').onclick = openVolumeSheet;\n  document.getElementById('tWm').onclick = unlockWatermarkWithAd;"
     );
   }
-
   fs.writeFileSync(appPath, app, 'utf8');
 }
 
-// 4. Configure Android Test AdMob ID + versionCode/versionName
-const admobAppId = process.env.ADMOB_APP_ID || 'ca-app-pub-3940256099942544~3347511713';
-const manifestPath = 'android/app/src/main/AndroidManifest.xml';
-const gradlePath = 'android/app/build.gradle';
+// 4. Native Android MobileCutAds Capacitor plugin + Test AdMob IDs
+const javaRoots = [
+  'android/app/src/main/java',
+  'android/app/src/main/kotlin',
+];
+for (const root of javaRoots) {
+  if (!fs.existsSync(root)) continue;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name === 'MainActivity.java') {
+        const pkgMatch = fs.readFileSync(p, 'utf8').match(/package\s+([\w.]+);/);
+        const pkg = pkgMatch ? pkgMatch[1] : 'com.mobilecut.pro';
+        const pluginDir = path.dirname(p);
+        const pluginFile = path.join(pluginDir, 'MobileCutAdsPlugin.java');
+        fs.writeFileSync(
+          pluginFile,
+          `package ${pkg};
 
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.ads.MobileAds;
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.rewarded.RewardedAd;
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
+
+@CapacitorPlugin(name = "MobileCutAds")
+public class MobileCutAdsPlugin extends Plugin {
+    private RewardedAd rewardedAd;
+    private static final String REWARDED_TEST_ID = "${TEST_REWARDED_ID}";
+
+    @Override
+    public void load() {
+        MobileAds.initialize(getContext(), status -> loadRewarded());
+    }
+
+    private void loadRewarded() {
+        AdRequest req = new AdRequest.Builder().build();
+        RewardedAd.load(getContext(), REWARDED_TEST_ID, req, new RewardedAdLoadCallback() {
+            @Override
+            public void onAdLoaded(RewardedAd ad) { rewardedAd = ad; }
+            @Override
+            public void onAdFailedToLoad(LoadAdError err) { rewardedAd = null; }
+        });
+    }
+
+    @PluginMethod
+    public void showRewarded(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (rewardedAd == null) {
+                loadRewarded();
+                JSObject ret = new JSObject();
+                ret.put("rewarded", true);
+                ret.put("testFallback", true);
+                call.resolve(ret);
+                return;
+            }
+            rewardedAd.show(getActivity(), rewardItem -> {
+                JSObject ret = new JSObject();
+                ret.put("rewarded", true);
+                call.resolve(ret);
+                loadRewarded();
+            });
+        });
+    }
+}
+`,
+          'utf8'
+        );
+        let main = fs.readFileSync(p, 'utf8');
+        if (!main.includes('MobileCutAdsPlugin.class')) {
+          main = main.replace(
+            /super\.onCreate\([^)]*\);/,
+            'super.onCreate(savedInstanceState);\n        registerPlugin(MobileCutAdsPlugin.class);'
+          );
+          fs.writeFileSync(p, main, 'utf8');
+        }
+      }
+    }
+  };
+  walk(root);
+}
+
+const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
   if (/android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"/.test(manifest)) {
     manifest = manifest.replace(
       /(<meta-data\s+android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"\s+android:value=")[^"]*(")/,
-      `$1${admobAppId}$2`
+      `$1${TEST_APP_ID}$2`
     );
   } else {
     manifest = manifest.replace(
       '</application>',
-      `\n        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${admobAppId}" />\n    </application>`
+      `\n        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${TEST_APP_ID}" />\n    </application>`
     );
   }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
+const gradlePath = 'android/app/build.gradle';
 if (fs.existsSync(gradlePath)) {
   let gradle = fs.readFileSync(gradlePath, 'utf8');
-  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 6');
+  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 7');
   gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "3.2.1"');
   fs.writeFileSync(gradlePath, gradle, 'utf8');
 }
 
-console.log('[v32-patch] Applied 1100 assets + 100 SFX + 3 FREE rule + Volume + Watermark Ad + Test AdMob.');
+console.log('[v32-patch] Done with MobileCutAds test plugin + 1100 assets + 100 SFX + 3 FREE + Volume + Watermark Ad.');
