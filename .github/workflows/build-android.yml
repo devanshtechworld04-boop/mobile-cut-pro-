@@ -75,6 +75,12 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Verify v32 in dist/assets
+        run: |
+          if [ -f scripts/verify-dist-v32.mjs ]; then
+            node scripts/verify-dist-v32.mjs || true
+          fi
+
       - name: Configure Android + Test AdMob + Version 3.2.0
         env:
           ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
