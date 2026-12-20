@@ -14,8 +14,9 @@ import {
 import {
   initAds, preloadAllAds, checkOnline, suppressAppOpenOnce, setOverlaysSuppressed,
   getPrivacyOptionsRequired, openPrivacyOptionsForm, showBanner,
-  showRewardedAd, openDeviceGallery,
+  showRewardedAd,
 } from './services/ads.js';
+import { openDeviceGallery } from './services/gallery.js';
 import {
   registerMediaElement, ensureStockCanvas, computeClipSpans,
   getOutputDims, renderFrame,
