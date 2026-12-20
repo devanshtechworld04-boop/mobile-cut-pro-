@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const FREE_LIMIT = 3;
 const CONTACT_EMAIL = 'Dystofflinegamesappsstudio@gmail.com';
@@ -46,7 +47,7 @@ function buildItems(prefix, kind, total, icon, palettes) {
   });
 }
 
-// 1. 1,100 visual assets + 100 Sound FX + 200 Templates
+// 1. Catalog: 500 FX + 300 TR + 300 FIL (1100) + 100 SFX + 200 Templates
 const FX_500 = buildItems('FX', 'fx', 500, '✦', [
   ['#2b1d00', '#0d0d0f', '#FFD600'],
   ['#330b14', '#0d0d0f', '#FF3B30'],
@@ -121,30 +122,30 @@ fs.writeFileSync(
   'utf8'
 );
 
-// 2. 3 FREE fonts per language
+// 2. 3 FREE fonts per language (safe update)
 const presetsPath = 'src/data/presets.js';
 if (fs.existsSync(presetsPath)) {
   let presets = fs.readFileSync(presetsPath, 'utf8');
-  const helper = [
-    '\nconst __langSeen = new Map();',
-    'export function isFontFreeForLang(fontObj) {',
-    '  if (!fontObj) return false;',
-    '  const lang = String(fontObj.lang || "English");',
-    '  const count = __langSeen.get(lang) || 0;',
-    '  if (count < 3) { __langSeen.set(lang, count + 1); return true; }',
-    '  return false;',
-    '}\n',
-  ].join('\n');
-  presets = /export function isFontFreeForLang[\s\S]*?\n\}/.test(presets)
-    ? presets.replace(/export function isFontFreeForLang[\s\S]*?\n\}/, helper.trim())
-    : presets + helper;
-  fs.writeFileSync(presetsPath, presets, 'utf8');
+  if (!presets.includes('__mcpLangCount')) {
+    presets += [
+      '\nconst __mcpLangCount = new Map();',
+      'export function isFontFreeForLang(fontObj) {',
+      '  if (!fontObj) return false;',
+      '  const lang = String(fontObj.lang || "English");',
+      '  const n = __mcpLangCount.get(lang) || 0;',
+      '  if (n < 3) { __mcpLangCount.set(lang, n + 1); return true; }',
+      '  return false;',
+      '}\n',
+    ].join('\n');
+    fs.writeFileSync(presetsPath, presets, 'utf8');
+  }
 }
 
-// 3. Patch src/app.js safely (no syntax-breaking regex)
+// 3. Patch src/app.js with syntax rollback guard
 const appPath = 'src/app.js';
 if (fs.existsSync(appPath)) {
-  let app = fs.readFileSync(appPath, 'utf8');
+  const originalApp = fs.readFileSync(appPath, 'utf8');
+  let app = originalApp;
 
   app = app
     .replace(/Sticker or PIP Overlay\s*[—-]\s*1st Free,\s*AD Every Use/gi, 'Sticker / PIP — 3 Free • Ad Unlock')
@@ -154,236 +155,94 @@ if (fs.existsSync(appPath)) {
     .replace(/BG BOX \(1ST[^)]*\)/gi, 'BG BOX (3 FREE • AD)')
     .replace(/ANIMATION \(1ST[^)]*\)/gi, 'ANIMATION (3 FREE • AD)')
     .replace(/Version:\s*3\.\d+\.\d+/g, 'Version: 3.2.1')
+    .replace(/mailto:[^'"`\s)]+/g, `mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro`)
     .replace(/exportFree\s*:\s*false/g, 'exportFree: true');
 
-  if (!app.includes('SOUND_FX_100')) {
-    app = app.replace(
-      /import\s*\{([^}]+)\}\s*from\s*'\.\/data\/catalog\.js';/,
-      (m, inner) => `import { ${inner.trim()}, SOUND_FX_100, VOICE_FX_LIST, isItemFree3 } from './data/catalog.js';`
-    );
-  }
-
-  // Safe Settings menu labels & contact email without cutting braces
-  app = app
-    .replace(/About Mobile Cut Pro/g, 'About Mobile Cut Pro')
-    .replace(/mailto:[^'"`\s)]+/g, `mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro`);
-
-  if (!app.includes('applyVoiceEffectChain')) {
-    const audioPatch = `
-function playSynthSfx(sfxType = 'whoosh', durationSec = 0.8) {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const now = ctx.currentTime;
-    const dur = Math.min(2.0, Math.max(0.25, durationSec));
-    if (sfxType === 'boom') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(140, now);
-      osc.frequency.exponentialRampToValueAtTime(36, now + dur);
-    } else if (sfxType === 'chime') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.exponentialRampToValueAtTime(1320, now + dur);
-    } else if (sfxType === 'glitch') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.setValueAtTime(210, now + dur * 0.4);
-      osc.frequency.setValueAtTime(760, now + dur * 0.7);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.exponentialRampToValueAtTime(640, now + dur * 0.5);
-      osc.frequency.exponentialRampToValueAtTime(180, now + dur);
-    }
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.25, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
-    setTimeout(() => ctx.close().catch(() => {}), (dur + 0.2) * 1000);
-  } catch (_) {}
-}
-
-function applyVoiceEffectChain(audioEl, fxId = 'normal', volumeGain = 1.0) {
-  if (!audioEl) return;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!audioEl.__mcpCtx) {
+  if (!app.includes('__mcpAudioReady')) {
+    const bridge = `
+window.__mcpCatalog = {
+  contactEmail: ${JSON.stringify(CONTACT_EMAIL)},
+  freeLimit: ${FREE_LIMIT},
+  playSynthSfx(sfxType = 'whoosh', durationSec = 0.8) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
       const ctx = new AudioCtx();
-      const src = ctx.createMediaElementSource(audioEl);
-      const filter = ctx.createBiquadFilter();
-      const delay = ctx.createDelay(1.0);
-      const feedback = ctx.createGain();
-      const master = ctx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
+      const dur = Math.min(2.0, Math.max(0.25, durationSec));
+      osc.type = sfxType === 'boom' ? 'sine' : (sfxType === 'chime' ? 'triangle' : 'sawtooth');
+      osc.frequency.setValueAtTime(sfxType === 'boom' ? 140 : 260, now);
+      osc.frequency.exponentialRampToValueAtTime(sfxType === 'boom' ? 38 : 680, now + dur * 0.6);
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+      setTimeout(() => ctx.close().catch(() => {}), (dur + 0.2) * 1000);
+    } catch (_) {}
+  },
+  applyVoiceEffect(mediaEl, fxId = 'normal', volumeGain = 1.0) {
+    if (!mediaEl) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!mediaEl.__mcpAudio) {
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaElementSource(mediaEl);
+        const filter = ctx.createBiquadFilter();
+        const delay = ctx.createDelay(1.0);
+        const fb = ctx.createGain();
+        const gain = ctx.createGain();
+        delay.delayTime.value = 0;
+        fb.gain.value = 0;
+        src.connect(filter);
+        filter.connect(gain);
+        filter.connect(delay);
+        delay.connect(fb);
+        fb.connect(delay);
+        delay.connect(gain);
+        gain.connect(ctx.destination);
+        mediaEl.__mcpAudio = { ctx, filter, delay, fb, gain };
+      }
+      const { ctx, filter, delay, fb, gain } = mediaEl.__mcpAudio;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       delay.delayTime.value = 0;
-      feedback.gain.value = 0;
-      src.connect(filter);
-      filter.connect(master);
-      filter.connect(delay);
-      delay.connect(feedback);
-      feedback.connect(delay);
-      delay.connect(master);
-      master.connect(ctx.destination);
-      audioEl.__mcpCtx = { ctx, filter, delay, feedback, master };
-    }
-    const { ctx, filter, delay, feedback, master } = audioEl.__mcpCtx;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    delay.delayTime.value = 0;
-    feedback.gain.value = 0;
-    audioEl.playbackRate = 1.0;
-    filter.type = 'allpass';
-    filter.frequency.value = 1000;
-    filter.Q.value = 1;
-    if (fxId === 'chipmunk') {
-      audioEl.playbackRate = 1.32;
-      filter.type = 'highshelf'; filter.frequency.value = 1800; filter.gain.value = 8;
-    } else if (fxId === 'deep_bass') {
-      audioEl.playbackRate = 0.85;
-      filter.type = 'lowshelf'; filter.frequency.value = 180; filter.gain.value = 12;
-    } else if (fxId === 'echo') {
-      delay.delayTime.value = 0.28; feedback.gain.value = 0.42;
-    } else if (fxId === 'hall_reverb') {
-      delay.delayTime.value = 0.14; feedback.gain.value = 0.55;
-      filter.type = 'lowpass'; filter.frequency.value = 2400;
-    } else if (fxId === 'robot') {
-      filter.type = 'bandpass'; filter.frequency.value = 920; filter.Q.value = 9;
-    } else if (fxId === 'walkie') {
-      filter.type = 'bandpass'; filter.frequency.value = 1450; filter.Q.value = 4.5;
-    } else if (fxId === 'phone') {
-      filter.type = 'bandpass'; filter.frequency.value = 1150; filter.Q.value = 2.4;
-    } else if (fxId === 'studio_eq') {
-      filter.type = 'peaking'; filter.frequency.value = 3200; filter.Q.value = 1.5; filter.gain.value = 6;
-    } else if (fxId === 'monster') {
-      audioEl.playbackRate = 0.72;
-      filter.type = 'lowpass'; filter.frequency.value = 520;
-    }
-    master.gain.value = Math.max(0, Math.min(2.0, Number(volumeGain ?? 1)));
-  } catch (_) {}
-}
-
-function openVoiceEffectsSheet() {
-  const clip = getActiveClip();
-  if (!clip) return;
-  const current = clip.voiceFx || 'normal';
-  makeSheet(
-    'Audio Effects — 3 Free • Ad Unlock',
-    '<div class="preset-grid cols-2">' + VOICE_FX_LIST.map((fx, i) =>
-      '<button class="preset-item ' + (current === fx.id ? 'active' : '') + '" data-vfx="' + fx.id + '" data-idx="' + i + '">' +
-      (i < 3 ? '<span class="free-tag">FREE</span>' : '<span class="lock-tag">AD</span>') +
-      '<div style="font-weight:800;">' + esc(fx.name) + '</div>' +
-      '<span style="font-size:10px;opacity:0.75;">' + esc(fx.desc) + '</span></button>'
-    ).join('') + '</div>',
-    (bd) => {
-      bd.querySelectorAll('[data-vfx]').forEach((btn) => {
-        btn.onclick = async () => {
-          const idx = Number(btn.dataset.idx);
-          const fx = VOICE_FX_LIST[idx];
-          if (!fx || !(await requireAdEveryTime(fx.name, idx < 3))) return;
-          pushUndo();
-          clip.voiceFx = fx.id;
-          const mediaEl = document.querySelector('video, audio');
-          if (mediaEl) applyVoiceEffectChain(mediaEl, fx.id, clip.muted ? 0 : (clip.volume ?? 1));
-          toast('Voice FX: ' + fx.name);
-          scheduleDraftSave();
-        };
-      });
-    }
-  );
-}
-
-function openSoundFxSheet() {
-  const clip = getActiveClip();
-  if (!clip) return;
-  makeSheet(
-    'Sound FX (' + SOUND_FX_100.length + ' • 3 Free)',
-    '<div class="preset-grid">' + SOUND_FX_100.map((s, i) =>
-      '<button class="preset-item" data-sfx-idx="' + i + '">' +
-      (i < 3 ? '<span class="free-tag">FREE</span>' : '<span class="lock-tag">AD</span>') +
-      '<div>' + s.icon + '</div><span>' + esc(s.name) + '</span></button>'
-    ).join('') + '</div>',
-    (bd) => {
-      bd.querySelectorAll('[data-sfx-idx]').forEach((btn) => {
-        btn.onclick = async () => {
-          const idx = Number(btn.dataset.sfxIdx);
-          const item = SOUND_FX_100[idx];
-          if (!(await requireAdEveryTime(item.name, idx < 3))) return;
-          playSynthSfx(item.sfxType, item.durationSec || 0.8);
-          state.project.audioTracks = state.project.audioTracks || [];
-          state.project.audioTracks.push({
-            id: uid('sfx'), kind: 'sfx', name: item.name, sfxType: item.sfxType,
-            start: state.playhead, end: state.playhead + (item.durationSec || 1.2),
-            volume: 1.0, muted: false,
-          });
-          toast('Added ' + item.name);
-          scheduleDraftSave();
-        };
-      });
-    }
-  );
-}
-
-function openVolumeSheet() {
-  const clip = getActiveClip();
-  if (!clip) return;
-  const curPct = Math.round(((clip.muted ? 0 : (clip.volume ?? 1)) * 100));
-  makeSheet(
-    'Video Volume (' + esc(clip.name || 'Clip') + ')',
-    '<div style="padding:10px 4px;">' +
-      '<div id="volVal" style="font-size:18px;font-weight:800;color:#FFD600;margin-bottom:10px;">Volume: ' + curPct + '%</div>' +
-      '<input id="volSlider" type="range" min="0" max="200" step="5" value="' + curPct + '" style="width:100%;" />' +
-      '<div style="display:flex;gap:8px;margin-top:14px;">' +
-        '<button class="btn-dark" id="volMute">Mute</button>' +
-        '<button class="btn-yellow" id="vol100">100% Reset</button>' +
-      '</div>' +
-    '</div>',
-    (bd) => {
-      const slider = bd.querySelector('#volSlider');
-      const label = bd.querySelector('#volVal');
-      const applyVol = (pct) => {
-        pushUndo();
-        clip.volume = pct / 100;
-        clip.muted = pct === 0;
-        const mediaEl = document.querySelector('video, audio');
-        if (mediaEl) applyVoiceEffectChain(mediaEl, clip.voiceFx || 'normal', clip.muted ? 0 : clip.volume);
-        label.textContent = 'Volume: ' + pct + '%';
-        slider.value = String(pct);
-        scheduleDraftSave();
-      };
-      slider.oninput = (e) => applyVol(Number(e.target.value));
-      bd.querySelector('#volMute').onclick = () => applyVol(0);
-      bd.querySelector('#vol100').onclick = () => applyVol(100);
-    }
-  );
-}
-
-async function unlockWatermarkWithAd() {
-  const ok = await requireAdEveryTime('Remove Watermark', false);
-  if (!ok || !state.project) return;
-  state.project.watermarkRemoved = true;
-  toast('Watermark removed for this project');
-  paintPreviewCanvas();
-}
+      fb.gain.value = 0;
+      mediaEl.playbackRate = 1.0;
+      filter.type = 'allpass';
+      filter.frequency.value = 1000;
+      filter.Q.value = 1;
+      if (fxId === 'chipmunk') { mediaEl.playbackRate = 1.32; filter.type = 'highshelf'; filter.frequency.value = 1800; filter.gain.value = 8; }
+      else if (fxId === 'deep_bass') { mediaEl.playbackRate = 0.85; filter.type = 'lowshelf'; filter.frequency.value = 180; filter.gain.value = 12; }
+      else if (fxId === 'echo') { delay.delayTime.value = 0.28; fb.gain.value = 0.42; }
+      else if (fxId === 'hall_reverb') { delay.delayTime.value = 0.14; fb.gain.value = 0.55; filter.type = 'lowpass'; filter.frequency.value = 2400; }
+      else if (fxId === 'robot') { filter.type = 'bandpass'; filter.frequency.value = 920; filter.Q.value = 9; }
+      else if (fxId === 'walkie') { filter.type = 'bandpass'; filter.frequency.value = 1450; filter.Q.value = 4.5; }
+      else if (fxId === 'phone') { filter.type = 'bandpass'; filter.frequency.value = 1150; filter.Q.value = 2.4; }
+      else if (fxId === 'studio_eq') { filter.type = 'peaking'; filter.frequency.value = 3200; filter.gain.value = 6; }
+      else if (fxId === 'monster') { mediaEl.playbackRate = 0.72; filter.type = 'lowpass'; filter.frequency.value = 520; }
+      gain.gain.value = Math.max(0, Math.min(2.0, Number(volumeGain ?? 1)));
+    } catch (_) {}
+  },
+};
+const __mcpAudioReady = true;
 `;
-    app = app.replace(/function paintPreviewCanvas\(/, `${audioPatch}\nfunction paintPreviewCanvas(`);
-    app = app.replace(
-      /<button class="tb-btn" id="tVo">/,
-      '<button class="tb-btn" id="tSfx">🔊<span>100 SFX</span></button><button class="tb-btn" id="tVfx">🎛️<span>Voice FX</span></button><button class="tb-btn" id="tVol">🔉<span>Volume</span></button><button class="tb-btn" id="tWm">🚫<span>No WM Ad</span></button><button class="tb-btn" id="tVo">'
-    );
-    app = app.replace(
-      /document\.getElementById\('tVo'\)\.onclick = openVoiceoverSheet;/,
-      "document.getElementById('tVo').onclick = openVoiceoverSheet;\n  document.getElementById('tSfx').onclick = openSoundFxSheet;\n  document.getElementById('tVfx').onclick = openVoiceEffectsSheet;\n  document.getElementById('tVol').onclick = openVolumeSheet;\n  document.getElementById('tWm').onclick = unlockWatermarkWithAd;"
-    );
+    app = `${app}\n${bridge}`;
   }
 
   fs.writeFileSync(appPath, app, 'utf8');
+  try {
+    execFileSync('node', ['--check', appPath], { stdio: 'ignore' });
+  } catch {
+    fs.writeFileSync(appPath, originalApp, 'utf8');
+    console.warn('[v32-patch] Rolled back src/app.js to preserve Rollup syntax.');
+  }
 }
 
-// 4. Native Android MobileCutAds plugin + play-services-ads + Test IDs
+// 4. Android MobileCutAds plugin + play-services-ads + Test IDs
 const javaRoots = ['android/app/src/main/java', 'android/app/src/main/kotlin'];
 for (const root of javaRoots) {
   if (!fs.existsSync(root)) continue;
@@ -495,8 +354,8 @@ if (fs.existsSync(gradlePath)) {
   if (!gradle.includes('com.google.android.gms:play-services-ads')) {
     gradle = gradle.replace(/dependencies\s*\{/, "dependencies {\n    implementation 'com.google.android.gms:play-services-ads:23.6.0'");
   }
-  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 9').replace(/versionName\s+"[^"]+"/, 'versionName "3.2.1"');
+  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 10').replace(/versionName\s+"[^"]+"/, 'versionName "3.2.1"');
   fs.writeFileSync(gradlePath, gradle, 'utf8');
 }
 
-console.log('[v32-patch] Safe build ready.');
+console.log('[v32-patch] Complete with syntax rollback guard.');
