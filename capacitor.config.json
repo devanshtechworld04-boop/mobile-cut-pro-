@@ -1,8 +1,0 @@
-{
-  "appId": "com.dystoffline.mobilecutpro",
-  "appName": "Mobile Cut Pro",
-  "webDir": "dist",
-  "server": {
-    "androidScheme": "https"
-  }
-}
