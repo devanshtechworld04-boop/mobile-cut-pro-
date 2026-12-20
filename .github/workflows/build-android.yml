@@ -48,6 +48,18 @@ jobs:
             node scripts/download-fonts.mjs || true
           fi
 
+      - name: Apply 1100 Video Editing Assets + Test Ads
+        env:
+          ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
+          TARGET_SDK: '35'
+        run: |
+          if [ -f scripts/apply-v32-catalog.mjs ]; then
+            node scripts/apply-v32-catalog.mjs
+          fi
+          if [ -f scripts/configure-android.mjs ]; then
+            node scripts/configure-android.mjs
+          fi
+
       - name: Build Vite web app
         run: npm run build
 
@@ -58,9 +70,9 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android + AdMob + Version 3.2.0
+      - name: Re-apply Android Config after Capacitor sync
         env:
-          ADMOB_APP_ID: ca-app-pub-1635608292099840~2514062121
+          ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
           TARGET_SDK: '35'
         run: |
           if [ -f scripts/configure-android.mjs ]; then
