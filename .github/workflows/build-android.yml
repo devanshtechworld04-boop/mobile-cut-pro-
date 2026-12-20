@@ -1,20 +1,20 @@
-name: Build Mobile Cut Pro v3.2.1 Play Store Release
+name: Build Mobile Cut Pro v3.2.1
 
 on:
   push:
     branches: [ main ]
-    paths:
-      - '.github/workflows/release-playstore.yml'
-      - 'scripts/apply-live-admob.mjs'
+    paths-ignore:
+      - 'README.md'
+      - '**.md'
   workflow_dispatch:
     inputs:
       build_mode:
-        description: 'aab (Play Store), apk (Debug), or both'
+        description: 'both (APK + AAB), apk (Debug), or aab (Play Store)'
         required: false
         default: 'both'
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
 
     steps:
@@ -50,7 +50,7 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Apply v3.2.1 Patch
+      - name: Apply v3.2.1 Patch & Live AdMob
         env:
           ADMOB_APP_ID: ca-app-pub-1635608292099840~2514062121
           ADMOB_APP_OPEN_ID: ca-app-pub-1635608292099840/2004081186
@@ -63,7 +63,34 @@ jobs:
           if [ -f scripts/build-v32-patch.mjs ]; then
             node scripts/build-v32-patch.mjs
           fi
-          node scripts/apply-live-admob.mjs
+          if [ -f scripts/apply-live-admob.mjs ]; then
+            node scripts/apply-live-admob.mjs
+          fi
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const ids = {
+              appId: process.env.ADMOB_APP_ID,
+              appOpen: process.env.ADMOB_APP_OPEN_ID,
+              banner: process.env.ADMOB_BANNER_ID,
+              interstitial: process.env.ADMOB_INTERSTITIAL_ID,
+              nativeAdvanced: process.env.ADMOB_NATIVE_ADVANCED_ID,
+              rewarded: process.env.ADMOB_REWARDED_ID,
+              rewardedInterstitial: process.env.ADMOB_REWARDED_INTERSTITIAL_ID,
+            };
+            fs.mkdirSync("src/config", { recursive: true });
+            fs.writeFileSync("src/config/admob.js", "export const ADMOB_LIVE_IDS = " + JSON.stringify(ids, null, 2) + ";\n");
+            for (const f of ["src/services/ads.js", "native/MobileCutAdsPlugin.java", "capacitor.config.json"]) {
+              if (!fs.existsSync(f)) continue;
+              let c = fs.readFileSync(f, "utf8");
+              c = c
+                .replaceAll("ca-app-pub-3940256099942544~3347511713", ids.appId)
+                .replaceAll("ca-app-pub-3940256099942544/5224354917", ids.rewarded)
+                .replaceAll("ca-app-pub-3940256099942544/6300978111", ids.banner)
+                .replaceAll("ca-app-pub-3940256099942544/1033173712", ids.interstitial);
+              fs.writeFileSync(f, c, "utf8");
+            }
+          '
 
       - name: Build web bundle
         run: npm run build
@@ -74,7 +101,48 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-          node scripts/apply-live-admob.mjs
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const appId = process.env.ADMOB_APP_ID || "ca-app-pub-1635608292099840~2514062121";
+            const manifest = "android/app/src/main/AndroidManifest.xml";
+            if (fs.existsSync(manifest)) {
+              let m = fs.readFileSync(manifest, "utf8");
+              if (/android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"/.test(m)) {
+                m = m.replace(
+                  /(<meta-data\s+android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"\s+android:value=")[^"]*(")/,
+                  "$1" + appId + "$2"
+                );
+              } else {
+                m = m.replace(
+                  "</application>",
+                  "\n        <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"" + appId + "\" />\n    </application>"
+                );
+              }
+              fs.writeFileSync(manifest, m, "utf8");
+            }
+            const pluginSrc = "native/MobileCutAdsPlugin.java";
+            const javaRoot = "android/app/src/main/java";
+            if (fs.existsSync(pluginSrc) && fs.existsSync(javaRoot)) {
+              const findMain = (d) => {
+                for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                  const p = path.join(d, e.name);
+                  if (e.isDirectory()) { const r = findMain(p); if (r) return r; }
+                  else if (e.name === "MainActivity.java") return p;
+                }
+                return null;
+              };
+              const main = findMain(javaRoot);
+              if (main) {
+                let pc = fs.readFileSync(pluginSrc, "utf8")
+                  .replaceAll("ca-app-pub-3940256099942544~3347511713", appId)
+                  .replaceAll("ca-app-pub-3940256099942544/5224354917", "ca-app-pub-1635608292099840/3245010669")
+                  .replaceAll("ca-app-pub-3940256099942544/6300978111", "ca-app-pub-1635608292099840/2397290868")
+                  .replaceAll("ca-app-pub-3940256099942544/1033173712", "ca-app-pub-1635608292099840/7458045858");
+                fs.writeFileSync(path.join(path.dirname(main), "MobileCutAdsPlugin.java"), pc, "utf8");
+              }
+            }
+          '
 
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
@@ -94,38 +162,34 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "Missing ANDROID_KEYSTORE_BASE64 secret"
-            exit 1
-          fi
-          mkdir -p android/app
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/release-upload.jks
-
-          cat <<EOF > android/keystore.properties
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            mkdir -p android/app
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release-upload.jks
+            cat <<EOF > android/keystore.properties
           storeFile=release-upload.jks
           storePassword=${STORE_PASSWORD}
           keyAlias=${KEY_ALIAS}
           keyPassword=${KEY_PASSWORD}
           EOF
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let g = fs.readFileSync(p, "utf8");
+              if (!g.includes("keystore.properties")) {
+                g = g.replace(
+                  /android\s*\{/,
+                  "android {\n    def kpFile = rootProject.file(\"keystore.properties\")\n    def kp = new Properties()\n    if (kpFile.exists()) { kp.load(new FileInputStream(kpFile)) }\n    signingConfigs {\n        release {\n            if (kpFile.exists()) {\n                storeFile file(kp[\"storeFile\"])\n                storePassword kp[\"storePassword\"]\n                keyAlias kp[\"keyAlias\"]\n                keyPassword kp[\"keyPassword\"]\n            }\n        }\n    }"
+                );
+                g = g.replace(
+                  /buildTypes\s*\{\s*release\s*\{/,
+                  "buildTypes {\n        release {\n            signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(p, g, "utf8");
+              }
+            '
+          fi
 
-          node -e '
-            const fs = require("fs");
-            const p = "android/app/build.gradle";
-            let g = fs.readFileSync(p, "utf8");
-            if (!g.includes("keystore.properties")) {
-              g = g.replace(
-                /android\s*\{/,
-                `android {\n    def kpFile = rootProject.file("keystore.properties")\n    def kp = new Properties()\n    if (kpFile.exists()) { kp.load(new FileInputStream(kpFile)) }\n    signingConfigs {\n        release {\n            if (kpFile.exists()) {\n                storeFile file(kp["storeFile"])\n                storePassword kp["storePassword"]\n                keyAlias kp["keyAlias"]\n                keyPassword kp["keyPassword"]\n            }\n        }\n    }`
-              );
-              g = g.replace(
-                /buildTypes\s*\{\s*release\s*\{/,
-                `buildTypes {\n        release {\n            signingConfig signingConfigs.release`
-              );
-              fs.writeFileSync(p, g, "utf8");
-            }
-          '
-
-      - name: Build Artifacts
+      - name: Build Debug APK & Release AAB
         env:
           BUILD_MODE: ${{ github.event.inputs.build_mode || 'both' }}
         run: |
@@ -144,10 +208,10 @@ jobs:
             done
           fi
 
-      - name: Upload Play Store Artifacts
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mobile-cut-pro-v3.2.1-playstore
+          name: mobile-cut-pro-v3.2.1-artifacts
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/bundle/release/*.aab
