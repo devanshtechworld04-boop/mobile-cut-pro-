@@ -71,6 +71,17 @@ jobs:
           npx cap sync android
           node scripts/apply-live-admob.mjs
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-v321-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-v321-
+            gradle-${{ runner.os }}-
+
       - name: Restore Keystore & Configure Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -116,10 +127,16 @@ jobs:
           cd android
           chmod +x gradlew
           if [ "$BUILD_MODE" = "apk" ] || [ "$BUILD_MODE" = "both" ]; then
-            ./gradlew assembleDebug --no-daemon
+            for attempt in 1 2 3; do
+              ./gradlew assembleDebug --no-daemon && break
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 20)) || exit 1
+            done
           fi
           if [ "$BUILD_MODE" = "aab" ] || [ "$BUILD_MODE" = "both" ]; then
-            ./gradlew bundleRelease --no-daemon
+            for attempt in 1 2 3; do
+              ./gradlew bundleRelease --no-daemon && break
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 20)) || exit 1
+            done
           fi
 
       - name: Upload Play Store Artifacts
