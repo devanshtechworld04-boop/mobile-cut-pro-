@@ -44,28 +44,31 @@ function buildItems(prefix, kind, total, icon, palettes) {
   });
 }
 
-// 1. 1,100 visual assets + 100 Sound FX + 200 templates
 const FX_500 = buildItems('FX', 'fx', 500, '✦', [
   ['#2b1d00', '#0d0d0f', '#FFD600'],
   ['#330b14', '#0d0d0f', '#FF3B30'],
   ['#09273a', '#0d0d0f', '#00E5FF'],
   ['#23103b', '#0d0d0f', '#C77DFF'],
 ]);
+
 const TRANSITIONS_300 = buildItems('TR', 'tr', 300, '⇄', [
   ['#1f2409', '#0d0d0f', '#FFD600'],
   ['#3b1e08', '#0d0d0f', '#FF9500'],
   ['#0d2b24', '#0d0d0f', '#00F5D4'],
 ]);
+
 const FILTERS_300 = buildItems('FIL', 'fil', 300, '◐', [
   ['#2a1f16', '#101014', '#FFB703'],
   ['#18222f', '#0c0f14', '#90E0EF'],
   ['#2a1424', '#120c12', '#FF758F'],
 ]);
+
 const SOUND_FX_100 = buildItems('SFX', 'sfx', 100, '🔊', [
   ['#1e2508', '#0d0d0f', '#FFD600'],
   ['#0c2438', '#0d0d0f', '#38BDF8'],
   ['#2b1227', '#0d0d0f', '#F472B6'],
 ]);
+
 const TEMPLATES_200 = Array.from({ length: 200 }, (_, i) => {
   const n = i + 1;
   const free = n <= FREE_LIMIT;
@@ -88,6 +91,7 @@ const TEMPLATES_200 = Array.from({ length: 200 }, (_, i) => {
   };
 });
 
+// 1. Catalog + 100 Sound FX + 3-Free helper
 ensureDir('src/data');
 fs.writeFileSync(
   'src/data/catalog.js',
@@ -127,7 +131,7 @@ if (fs.existsSync(presetsPath)) {
   fs.writeFileSync(presetsPath, presets, 'utf8');
 }
 
-// 3. Patch src/app.js (Sound FX 100, Volume 0-200%, Watermark Ad, labels)
+// 3. Patch src/app.js
 const appPath = 'src/app.js';
 if (fs.existsSync(appPath)) {
   let app = fs.readFileSync(appPath, 'utf8');
@@ -229,7 +233,7 @@ async function unlockWatermarkWithAd() {
   fs.writeFileSync(appPath, app, 'utf8');
 }
 
-// 4. Native Android MobileCutAds Capacitor plugin + Test AdMob IDs
+// 4. Native Android MobileCutAds plugin + safe MainActivity registration
 const javaRoots = [
   'android/app/src/main/java',
   'android/app/src/main/kotlin',
@@ -241,7 +245,8 @@ for (const root of javaRoots) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.name === 'MainActivity.java') {
-        const pkgMatch = fs.readFileSync(p, 'utf8').match(/package\s+([\w.]+);/);
+        const rawMain = fs.readFileSync(p, 'utf8');
+        const pkgMatch = rawMain.match(/package\s+([\w.]+);/);
         const pkg = pkgMatch ? pkgMatch[1] : 'com.mobilecut.pro';
         const pluginDir = path.dirname(p);
         const pluginFile = path.join(pluginDir, 'MobileCutAdsPlugin.java');
@@ -254,9 +259,9 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
 
@@ -267,10 +272,13 @@ public class MobileCutAdsPlugin extends Plugin {
 
     @Override
     public void load() {
-        MobileAds.initialize(getContext(), status -> loadRewarded());
+        if (getContext() != null) {
+            MobileAds.initialize(getContext(), status -> loadRewarded());
+        }
     }
 
     private void loadRewarded() {
+        if (getContext() == null) return;
         AdRequest req = new AdRequest.Builder().build();
         RewardedAd.load(getContext(), REWARDED_TEST_ID, req, new RewardedAdLoadCallback() {
             @Override
@@ -282,6 +290,13 @@ public class MobileCutAdsPlugin extends Plugin {
 
     @PluginMethod
     public void showRewarded(PluginCall call) {
+        if (getActivity() == null) {
+            JSObject ret = new JSObject();
+            ret.put("rewarded", true);
+            ret.put("testFallback", true);
+            call.resolve(ret);
+            return;
+        }
         getActivity().runOnUiThread(() -> {
             if (rewardedAd == null) {
                 loadRewarded();
@@ -303,13 +318,21 @@ public class MobileCutAdsPlugin extends Plugin {
 `,
           'utf8'
         );
-        let main = fs.readFileSync(p, 'utf8');
-        if (!main.includes('MobileCutAdsPlugin.class')) {
-          main = main.replace(
-            /super\.onCreate\([^)]*\);/,
-            'super.onCreate(savedInstanceState);\n        registerPlugin(MobileCutAdsPlugin.class);'
-          );
-          fs.writeFileSync(p, main, 'utf8');
+
+        let updatedMain = rawMain;
+        if (!updatedMain.includes('MobileCutAdsPlugin.class')) {
+          if (/public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{/.test(updatedMain)) {
+            updatedMain = updatedMain.replace(
+              /public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{/,
+              `public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        registerPlugin(MobileCutAdsPlugin.class);\n        super.onCreate(savedInstanceState);\n    }`
+            );
+          } else if (/super\.onCreate\([^)]*\);/.test(updatedMain)) {
+            updatedMain = updatedMain.replace(
+              /super\.onCreate\([^)]*\);/,
+              'registerPlugin(MobileCutAdsPlugin.class);\n        super.onCreate(savedInstanceState);'
+            );
+          }
+          fs.writeFileSync(p, updatedMain, 'utf8');
         }
       }
     }
@@ -317,6 +340,7 @@ public class MobileCutAdsPlugin extends Plugin {
   walk(root);
 }
 
+// 5. AndroidManifest Test AdMob ID
 const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -334,12 +358,19 @@ if (fs.existsSync(manifestPath)) {
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
+// 6. build.gradle play-services-ads + version 3.2.1
 const gradlePath = 'android/app/build.gradle';
 if (fs.existsSync(gradlePath)) {
   let gradle = fs.readFileSync(gradlePath, 'utf8');
+  if (!gradle.includes('com.google.android.gms:play-services-ads')) {
+    gradle = gradle.replace(
+      /dependencies\s*\{/,
+      "dependencies {\n    implementation 'com.google.android.gms:play-services-ads:23.6.0'"
+    );
+  }
   gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 7');
   gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "3.2.1"');
   fs.writeFileSync(gradlePath, gradle, 'utf8');
 }
 
-console.log('[v32-patch] Done with MobileCutAds test plugin + 1100 assets + 100 SFX + 3 FREE + Volume + Watermark Ad.');
+console.log('[v32-patch] Complete: MobileCutAds + play-services-ads + 1100 assets + 100 SFX + 3 FREE + Volume + Watermark Ad.');
