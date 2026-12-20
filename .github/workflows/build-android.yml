@@ -3,7 +3,15 @@ name: Build Mobile Cut Pro v3.2
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - '**.md'
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'debug (fast/low minutes) or release (aab)'
+        required: false
+        default: 'debug'
 
 jobs:
   build:
@@ -48,10 +56,13 @@ jobs:
             node scripts/download-fonts.mjs || true
           fi
 
-      - name: Apply 1100 Video Editing Assets + Test Ads Config
+      - name: Apply 1100 Assets + Patch UI + Test Ads Config
         run: |
           if [ -f scripts/apply-v32-catalog.mjs ]; then
             node scripts/apply-v32-catalog.mjs
+          fi
+          if [ -f scripts/patch-v31-ui.mjs ]; then
+            node scripts/patch-v31-ui.mjs
           fi
 
       - name: Build Vite web app
@@ -69,7 +80,7 @@ jobs:
           ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
           TARGET_SDK: '35'
         run: |
-          if [ -f scripts/configure-android.mjs ] && [ -f android/app/src/main/AndroidManifest.xml ]; then
+          if [ -f scripts/configure-android.mjs ]; then
             node scripts/configure-android.mjs
           fi
 
@@ -82,11 +93,17 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > android/keystores/release.jks
           fi
 
-      - name: Build Debug APK & Release AAB
+      - name: Build APK (Debug) or AAB (Release)
+        env:
+          BUILD_TYPE: ${{ github.event.inputs.build_type || 'debug' }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease --no-daemon
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew bundleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
