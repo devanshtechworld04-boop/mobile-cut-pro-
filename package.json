@@ -1,0 +1,21 @@
+{
+  "name": "mobile-cut-pro",
+  "private": true,
+  "version": "3.2.0",
+  "type": "module",
+  "description": "Mobile Cut Pro v3.2 - 500 FX, 300 Transitions, 300 Filters, 200 Templates, Only Ads",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "fonts": "node scripts/download-fonts.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "6.1.2",
+    "@capacitor/core": "6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.1.2",
+    "vite": "5.4.8"
+  }
+}
