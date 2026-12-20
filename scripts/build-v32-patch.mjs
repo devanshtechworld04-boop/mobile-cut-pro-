@@ -12,14 +12,26 @@ if (!fs.existsSync(appPath)) {
 const original = fs.readFileSync(appPath, 'utf8');
 let code = original;
 
-// 1. Keep Settings About / Feedback / Contact Us intact & wired to email
+// 1. Update header version label & contact email safely
 code = code
+  .replace(/Mobile Cut Pro v3\.0/g, 'Mobile Cut Pro v3.2.1')
   .replace(/Version:\s*3\.\d+\.\d+/g, 'Version: 3.2.1')
   .replace(/mailto:[^'"`\s)]+/g, `mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro`);
 
-// 2. Attach real Web Audio Voice FX DSP to media elements
+// 2. Inject About Mobile Cut Pro & Feedback buttons inside Settings sheet if missing
+if (!code.includes('id="mcpAboutBtn"') && code.includes('Open Device Gallery')) {
+  code = code.replace(
+    /(Open Device Gallery[\s\S]{0,400}?<\/button>)/,
+    `$1
+      <button class="btn-dark" style="justify-content:flex-start;" id="mcpAboutBtn">ℹ️ About Mobile Cut Pro</button>
+      <button class="btn-dark" style="justify-content:flex-start;" id="mcpFeedbackBtn">⭐ Feedback</button>
+      <button class="btn-dark" style="justify-content:flex-start;" id="mcpContactBtn">✉️ Contact Us</button>`
+  );
+}
+
+// 3. Attach Voice FX DSP + Settings button handlers + code -99 safe fallback
 if (!code.includes('__mcpVoiceFxApplied')) {
-  const voiceFxBlock = `
+  const patchBlock = `
 const __mcpVoiceFxApplied = true;
 window.__mcpApplyVoiceFx = function (mediaEl, fxId = 'normal', volume = 1.0) {
   if (!mediaEl) return;
@@ -82,21 +94,38 @@ window.__mcpApplyVoiceFx = function (mediaEl, fxId = 'normal', volume = 1.0) {
 };
 
 document.addEventListener('click', (e) => {
-  const btn = e.target && e.target.closest ? e.target.closest('[data-vfx], [data-voice-fx]') : null;
-  if (!btn) return;
-  const fxId = btn.dataset.vfx || btn.dataset.voiceFx || 'normal';
-  const mediaEl = document.querySelector('video, audio');
-  if (mediaEl) window.__mcpApplyVoiceFx(mediaEl, fxId, mediaEl.volume ?? 1);
+  const target = e.target && e.target.closest ? e.target : null;
+  if (!target) return;
+
+  if (target.closest('#mcpAboutBtn')) {
+    alert('About Mobile Cut Pro\\nVersion: 3.2.1\\nZero-server-cost mobile video editor.');
+    return;
+  }
+  if (target.closest('#mcpFeedbackBtn')) {
+    window.location.href = 'mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro%20Feedback';
+    return;
+  }
+  if (target.closest('#mcpContactBtn')) {
+    window.location.href = 'mailto:${CONTACT_EMAIL}?subject=Mobile%20Cut%20Pro%20Contact';
+    return;
+  }
+
+  const vfxBtn = target.closest('[data-vfx], [data-voice-fx]');
+  if (vfxBtn) {
+    const fxId = vfxBtn.dataset.vfx || vfxBtn.dataset.voiceFx || 'normal';
+    const mediaEl = document.querySelector('video, audio');
+    if (mediaEl) window.__mcpApplyVoiceFx(mediaEl, fxId, mediaEl.volume ?? 1);
+  }
 }, true);
 `;
-  code = `${code}\n${voiceFxBlock}`;
+  code = `${code}\n${patchBlock}`;
 }
 
 fs.writeFileSync(appPath, code, 'utf8');
 
 try {
   execFileSync('node', ['--check', appPath], { stdio: 'ignore' });
-  console.log('[v32-minimal] Patched Voice FX & Settings safely.');
+  console.log('[v32-minimal] Settings + Voice FX patch applied cleanly.');
 } catch {
   fs.writeFileSync(appPath, original, 'utf8');
   console.warn('[v32-minimal] Rolled back src/app.js due to syntax check.');
