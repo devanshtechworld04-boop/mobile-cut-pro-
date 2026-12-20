@@ -11,7 +11,6 @@ const ADMOB_IDS = {
   rewardedInterstitial: 'ca-app-pub-1635608292099840/4442542261',
 };
 
-// 1. Write a clean JS config module for app/services
 fs.mkdirSync('src/config', { recursive: true });
 fs.writeFileSync(
   'src/config/admob.js',
@@ -19,7 +18,6 @@ fs.writeFileSync(
   'utf8'
 );
 
-// 2. Patch test AdMob IDs in JS/TS/JSON/Java/XML files if present
 const testAppId = 'ca-app-pub-3940256099942544~3347511713';
 const testRewardedId = 'ca-app-pub-3940256099942544/5224354917';
 const testBannerId = 'ca-app-pub-3940256099942544/6300978111';
@@ -42,7 +40,6 @@ for (const rel of targets) {
   fs.writeFileSync(rel, content, 'utf8');
 }
 
-// 3. Patch AndroidManifest.xml if android folder exists
 const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -60,7 +57,6 @@ if (fs.existsSync(manifestPath)) {
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
-// 4. Also copy native/MobileCutAdsPlugin.java into android app java source if present
 const nativePlugin = 'native/MobileCutAdsPlugin.java';
 const javaRoot = 'android/app/src/main/java';
 if (fs.existsSync(nativePlugin) && fs.existsSync(javaRoot)) {
@@ -78,13 +74,12 @@ if (fs.existsSync(nativePlugin) && fs.existsSync(javaRoot)) {
   };
   const mainActivityPath = findMainActivity(javaRoot);
   if (mainActivityPath) {
-    let pluginCode = fs.readFileSync(nativePlugin, 'utf8')
+    const pluginCode = fs.readFileSync(nativePlugin, 'utf8')
       .replaceAll(testAppId, ADMOB_IDS.appId)
       .replaceAll(testRewardedId, ADMOB_IDS.rewarded)
       .replaceAll(testBannerId, ADMOB_IDS.banner)
       .replaceAll(testInterstitialId, ADMOB_IDS.interstitial);
-    const dest = path.join(path.dirname(mainActivityPath), 'MobileCutAdsPlugin.java');
-    fs.writeFileSync(dest, pluginCode, 'utf8');
+    fs.writeFileSync(path.join(path.dirname(mainActivityPath), 'MobileCutAdsPlugin.java'), pluginCode, 'utf8');
   }
 }
 
