@@ -9,6 +9,11 @@ const VARS_PATH = 'android/variables.gradle';
 const ADMOB_APP_ID = process.env.ADMOB_APP_ID || 'ca-app-pub-3940256099942544~3347511713';
 const TARGET_SDK = process.env.TARGET_SDK || '35';
 
+if (!fs.existsSync('android')) {
+  console.log('[configure-android] android/ not present yet, skipping.');
+  process.exit(0);
+}
+
 fs.mkdirSync(PKG_PATH, { recursive: true });
 for (const file of ['MainActivity.java', 'GallerySaverPlugin.java', 'MobileCutAdsPlugin.java']) {
   const srcFile = path.join('native', file);
@@ -45,11 +50,12 @@ if (fs.existsSync(MANIFEST_PATH)) {
       manifest = manifest.replace('</manifest>', `    <uses-permission android:name="${p}" />\n</manifest>`);
     }
   }
-  manifest = manifest.replace(
-    /(<meta-data\s+android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"\s+android:value=")[^"]*(")/,
-    `$1${ADMOB_APP_ID}$2`
-  );
-  if (!manifest.includes('com.google.android.gms.ads.APPLICATION_ID')) {
+  if (/android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"/.test(manifest)) {
+    manifest = manifest.replace(
+      /(<meta-data\s+android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"\s+android:value=")[^"]*(")/,
+      `$1${ADMOB_APP_ID}$2`
+    );
+  } else {
     manifest = manifest.replace(
       '</application>',
       `\n        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${ADMOB_APP_ID}" />\n    </application>`
@@ -65,4 +71,4 @@ if (fs.existsSync(GRADLE_PATH)) {
   fs.writeFileSync(GRADLE_PATH, gradle, 'utf8');
 }
 
-console.log('[configure-android] Ready with Test AdMob + v3.2.0 (versionCode 5)');
+console.log('[configure-android] Applied v3.2.0 (versionCode 5) + Test AdMob ID.');
