@@ -1,20 +1,15 @@
-name: Build Mobile Cut Pro v3.2.1 Debug
+name: Build Mobile Cut Pro v3.2.1 Play Store Release
 
 on:
-  push:
-    branches: [ main ]
-    paths-ignore:
-      - 'README.md'
-      - '**.md'
   workflow_dispatch:
     inputs:
-      build_type:
-        description: 'debug or release'
+      build_mode:
+        description: 'aab (Play Store), apk (Debug), or both'
         required: false
-        default: 'debug'
+        default: 'both'
 
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
 
     steps:
@@ -52,10 +47,18 @@ jobs:
 
       - name: Apply v3.2.1 Patch
         env:
-          ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
+          ADMOB_APP_ID: ca-app-pub-1635608292099840~2514062121
+          ADMOB_APP_OPEN_ID: ca-app-pub-1635608292099840/2004081186
+          ADMOB_BANNER_ID: ca-app-pub-1635608292099840/2397290868
+          ADMOB_INTERSTITIAL_ID: ca-app-pub-1635608292099840/7458045858
+          ADMOB_NATIVE_ADVANCED_ID: ca-app-pub-1635608292099840/6030956107
+          ADMOB_REWARDED_ID: ca-app-pub-1635608292099840/3245010669
+          ADMOB_REWARDED_INTERSTITIAL_ID: ca-app-pub-1635608292099840/4442542261
         run: |
-          test -f scripts/build-v32-patch.mjs
-          node scripts/build-v32-patch.mjs
+          if [ -f scripts/build-v32-patch.mjs ]; then
+            node scripts/build-v32-patch.mjs
+          fi
+          node scripts/apply-live-admob.mjs
 
       - name: Build web bundle
         run: npm run build
@@ -66,54 +69,63 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          node scripts/apply-live-admob.mjs
 
-      - name: Cache Gradle dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-v321-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-v321-
-            gradle-${{ runner.os }}-
-
-      - name: Restore Keystore (if configured)
+      - name: Restore Keystore & Configure Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            mkdir -p android/keystores
-            echo "$KEYSTORE_BASE64" | base64 -d > android/keystores/release.jks
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 secret"
+            exit 1
           fi
+          mkdir -p android/app
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/release-upload.jks
 
-      - name: Build Debug APK or Release AAB (with 429 retry)
+          cat <<EOF > android/keystore.properties
+          storeFile=release-upload.jks
+          storePassword=${STORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            if (!g.includes("keystore.properties")) {
+              g = g.replace(
+                /android\s*\{/,
+                `android {\n    def kpFile = rootProject.file("keystore.properties")\n    def kp = new Properties()\n    if (kpFile.exists()) { kp.load(new FileInputStream(kpFile)) }\n    signingConfigs {\n        release {\n            if (kpFile.exists()) {\n                storeFile file(kp["storeFile"])\n                storePassword kp["storePassword"]\n                keyAlias kp["keyAlias"]\n                keyPassword kp["keyPassword"]\n            }\n        }\n    }`
+              );
+              g = g.replace(
+                /buildTypes\s*\{\s*release\s*\{/,
+                `buildTypes {\n        release {\n            signingConfig signingConfigs.release`
+              );
+              fs.writeFileSync(p, g, "utf8");
+            }
+          '
+
+      - name: Build Artifacts
         env:
-          BUILD_TYPE: ${{ github.event.inputs.build_type || 'debug' }}
+          BUILD_MODE: ${{ github.event.inputs.build_mode || 'both' }}
         run: |
           cd android
           chmod +x gradlew
-          if [ "$BUILD_TYPE" = "release" ]; then
-            TASK="bundleRelease"
-          else
-            TASK="assembleDebug"
+          if [ "$BUILD_MODE" = "apk" ] || [ "$BUILD_MODE" = "both" ]; then
+            ./gradlew assembleDebug --no-daemon
+          fi
+          if [ "$BUILD_MODE" = "aab" ] || [ "$BUILD_MODE" = "both" ]; then
+            ./gradlew bundleRelease --no-daemon
           fi
 
-          for attempt in 1 2 3; do
-            echo "Gradle attempt $attempt: $TASK"
-            if ./gradlew "$TASK" --no-daemon --refresh-dependencies=false; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep $((attempt * 20))
-            fi
-          done
-          exit 1
-
-      - name: Upload Artifacts
+      - name: Upload Play Store Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mobile-cut-pro-v3.2.1-artifacts
+          name: mobile-cut-pro-v3.2.1-playstore
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/bundle/release/*.aab
