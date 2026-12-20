@@ -68,7 +68,6 @@ jobs:
           fi
           node -e '
             const fs = require("fs");
-            const path = require("path");
             const ids = {
               appId: process.env.ADMOB_APP_ID,
               appOpen: process.env.ADMOB_APP_OPEN_ID,
@@ -134,11 +133,18 @@ jobs:
               };
               const main = findMain(javaRoot);
               if (main) {
+                const mainSrc = fs.readFileSync(main, "utf8");
+                const pkgMatch = mainSrc.match(/^package\s+([^;]+);/m);
                 let pc = fs.readFileSync(pluginSrc, "utf8")
                   .replaceAll("ca-app-pub-3940256099942544~3347511713", appId)
                   .replaceAll("ca-app-pub-3940256099942544/5224354917", "ca-app-pub-1635608292099840/3245010669")
                   .replaceAll("ca-app-pub-3940256099942544/6300978111", "ca-app-pub-1635608292099840/2397290868")
                   .replaceAll("ca-app-pub-3940256099942544/1033173712", "ca-app-pub-1635608292099840/7458045858");
+                if (pkgMatch) {
+                  pc = /^package\s+[^;]+;/m.test(pc)
+                    ? pc.replace(/^package\s+[^;]+;/m, "package " + pkgMatch[1] + ";")
+                    : "package " + pkgMatch[1] + ";\n" + pc;
+                }
                 fs.writeFileSync(path.join(path.dirname(main), "MobileCutAdsPlugin.java"), pc, "utf8");
               }
             }
@@ -215,4 +221,3 @@ jobs:
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/bundle/release/*.aab
-            
