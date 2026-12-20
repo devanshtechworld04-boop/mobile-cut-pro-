@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'debug (fast/low minutes) or release (aab)'
+        description: 'debug (fast) or release (aab)'
         required: false
         default: 'debug'
 
@@ -50,20 +50,8 @@ jobs:
       - name: Install npm dependencies
         run: npm install
 
-      - name: Download & bundle offline fonts (if present)
-        run: |
-          if [ -f scripts/download-fonts.mjs ]; then
-            node scripts/download-fonts.mjs || true
-          fi
-
-      - name: Apply 1100 Assets + Patch UI + Test Ads Config
-        run: |
-          if [ -f scripts/apply-v32-catalog.mjs ]; then
-            node scripts/apply-v32-catalog.mjs
-          fi
-          if [ -f scripts/patch-v31-ui.mjs ]; then
-            node scripts/patch-v31-ui.mjs
-          fi
+      - name: Apply v32 Direct Catalog + UI Rules
+        run: node scripts/apply-v32-direct.mjs
 
       - name: Build Vite web app
         run: npm run build
@@ -75,20 +63,10 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Verify v32 in dist/assets
-        run: |
-          if [ -f scripts/verify-dist-v32.mjs ]; then
-            node scripts/verify-dist-v32.mjs || true
-          fi
-
-      - name: Configure Android + Test AdMob + Version 3.2.0
+      - name: Apply Android v3.2.0 + Test AdMob
         env:
           ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
-          TARGET_SDK: '35'
-        run: |
-          if [ -f scripts/configure-android.mjs ]; then
-            node scripts/configure-android.mjs
-          fi
+        run: node scripts/apply-v32-direct.mjs
 
       - name: Restore Keystore (if configured)
         env:
